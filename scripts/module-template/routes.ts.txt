@@ -1,0 +1,137 @@
+import { z } from 'zod';
+{{#image}}
+import type { FilesService } from '../../modules/files/files.service.js';
+import type { {{Thing}} } from '../../modules/{{things}}/{{thing}}.entity.js';
+import { IMAGE } from '../../platform/http/upload.js';
+{{/image}}
+import { decodeCursor, idParams, pageQuery, toPage, UUID_CURSOR } from '../../platform/http/validate.js';
+import { defineRoute } from '../define-route.js';
+import { {{#image}}imageSchema, {{/image}}lineOfText, nothing, searchField } from './fields.js';
+
+/** What the API shows. Columns that are not listed here are never sent. */
+const {{thingVar}}Schema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+{{#image}}
+  image: imageSchema.nullable(),
+{{/image}}
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+/** What the API accepts. Leave out `.default()`: a PATCH would then reset every field that was not sent. */
+const {{thingVar}}Body = z.strictObject({
+  name: lineOfText(150),
+});
+{{#image}}
+
+const to{{Thing}} = async (record: {{Thing}}, files: FilesService) => ({ ...record, image: await files.image(record.image) });
+{{/image}}
+
+const tag = '{{Title}}';
+
+export const {{thingVar}}Routes = [
+  defineRoute({
+    method: 'get',
+    path: '/{{things}}',
+    summary: 'List {{title}}, newest first',
+    tag,
+    access: { permission: '{{things}}.read' },
+    query: pageQuery.extend({ search: searchField }),
+    response: z.array({{thingVar}}Schema),
+    paged: true,
+    async handler({ query: { cursor, limit, search } }, { {{thingsVar}}{{#image}}, files{{/image}} }) {
+      const rows = await {{thingsVar}}.list({ search, limit, before: decodeCursor(cursor, UUID_CURSOR) });
+{{#image}}
+      const { data, nextCursor } = toPage(rows, limit, (record) => record.id);
+      return { data: await Promise.all(data.map((record) => to{{Thing}}(record, files))), nextCursor };
+{{/image}}
+{{^image}}
+      return toPage(rows, limit, (record) => record.id);
+{{/image}}
+    },
+  }),
+
+  defineRoute({
+    method: 'get',
+    path: '/{{things}}/:id',
+    summary: 'See {{aSingle}}',
+    tag,
+    access: { permission: '{{things}}.read' },
+    params: idParams,
+    response: {{thingVar}}Schema,
+    async handler({ params }, { {{thingsVar}}{{#image}}, files{{/image}} }) {
+{{#image}}
+      return { data: await to{{Thing}}(await {{thingsVar}}.get(params.id), files) };
+{{/image}}
+{{^image}}
+      return { data: await {{thingsVar}}.get(params.id) };
+{{/image}}
+    },
+  }),
+
+  defineRoute({
+    method: 'post',
+    path: '/{{things}}',
+    summary: 'Add {{aSingle}}',
+    tag,
+    access: { permission: '{{things}}.write' },
+    body: {{thingVar}}Body,
+{{#image}}
+    uploads: { image: IMAGE },
+{{/image}}
+    response: {{thingVar}}Schema,
+    status: 201,
+    async handler({ body{{#image}}, uploads{{/image}} }, { {{thingsVar}}{{#image}}, files{{/image}} }) {
+      const id = await {{thingsVar}}.create(body{{#image}}, uploads.image{{/image}});
+{{#image}}
+      return { data: await to{{Thing}}(await {{thingsVar}}.get(id), files), message: 'Saved' };
+{{/image}}
+{{^image}}
+      return { data: await {{thingsVar}}.get(id), message: 'Saved' };
+{{/image}}
+    },
+  }),
+
+  defineRoute({
+    method: 'patch',
+    path: '/{{things}}/:id',
+{{#image}}
+    summary: 'Change {{aSingle}}. Only what you send changes. A new image replaces the old one, null removes it',
+{{/image}}
+{{^image}}
+    summary: 'Change {{aSingle}}. Only what you send changes',
+{{/image}}
+    tag,
+    access: { permission: '{{things}}.write' },
+    params: idParams,
+    body: {{thingVar}}Body.partial(),
+{{#image}}
+    uploads: { image: IMAGE },
+{{/image}}
+    response: {{thingVar}}Schema,
+    async handler({ params, body{{#image}}, uploads{{/image}} }, { {{thingsVar}}{{#image}}, files{{/image}} }) {
+      await {{thingsVar}}.update(params.id, body{{#image}}, uploads.image{{/image}});
+{{#image}}
+      return { data: await to{{Thing}}(await {{thingsVar}}.get(params.id), files), message: 'Saved' };
+{{/image}}
+{{^image}}
+      return { data: await {{thingsVar}}.get(params.id), message: 'Saved' };
+{{/image}}
+    },
+  }),
+
+  defineRoute({
+    method: 'delete',
+    path: '/{{things}}/:id',
+    summary: 'Delete {{aSingle}}',
+    tag,
+    access: { permission: '{{things}}.write' },
+    params: idParams,
+    response: nothing,
+    async handler({ params }, { {{thingsVar}} }) {
+      await {{thingsVar}}.remove(params.id);
+      return { data: null, message: 'Deleted' };
+    },
+  }),
+];

@@ -1,0 +1,47 @@
+# For local development only. Servers run their own MySQL and Redis.
+# Values come from .env, which `npm run setup` creates.
+services:
+  mysql:
+    image: mysql:8.4
+    command: [--innodb-buffer-pool-size=128M, --performance-schema=OFF, --max-connections=200]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run npm run setup first}
+      MYSQL_ROOT_HOST: '%'
+    ports: ['127.0.0.1:${DB_PORT:-3307}:3306']
+    volumes: [mysql:/var/lib/mysql]
+    healthcheck:
+      # Port 3306 only opens once the first-time setup of the image is finished.
+      test: [CMD-SHELL, 'mysqladmin ping -h 127.0.0.1 -P 3306 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 3s
+      retries: 40
+
+  # Valkey is the open-source version of Redis.
+  redis:
+    image: valkey/valkey:9-alpine
+    command:
+      [
+        valkey-server,
+        --requirepass,
+        '${REDIS_PASSWORD:?Run npm run setup first}',
+        --maxmemory-policy,
+        noeviction,
+        --appendonly,
+        'yes',
+      ]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports: ['127.0.0.1:${REDIS_PORT:-6380}:6379']
+    volumes: [redis:/data]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 3s
+      retries: 20
+
+  # Catches every email. Read them at http://localhost:8025
+  mail:
+    image: axllent/mailpit:v1.34.1
+    ports: ['127.0.0.1:${SMTP_PORT:-1025}:1025', '127.0.0.1:${MAIL_UI_PORT:-8025}:8025']
+
+volumes:
+  mysql:
+  redis:

@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+# With a slash in front: only these folders, and not for example src/platform/storage.
+/dist/
+/coverage/
+/secrets/
+/storage/
+/backups/
+/evidence/
+test-results.json
+*.log
+.DS_Store

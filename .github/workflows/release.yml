@@ -1,0 +1,114 @@
+# Every release goes dev, then staging, then production. It is built once, and that same build moves on.
+#
+#   merge to main      checks, build, dev, staging
+#   tag "prod-..."     production, only with a build that passed staging
+#   run by hand        the same as a tag, for a release that deletes a table or column, or to go back
+name: Release
+run-name: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'dev, staging' || 'production' }} (${{ inputs.commit || github.ref_name }})
+on:
+  push:
+    branches: [main]
+    tags: ['prod-*']
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit to put on production. It must have passed staging
+        required: true
+      delete:
+        description: Names of the tables or columns this release may delete, separated by spaces
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version-file: .nvmrc }
+      - run: npm ci
+      - run: npm run build
+      - name: Pack the release with its parts list (SBOM)
+        run: |
+          printf '{"commit":"%s","builtAt":"%s"}\n' "$GITHUB_SHA" "$(date -u +%FT%TZ)" > release.json
+          npm sbom --omit=dev --sbom-format cyclonedx > sbom.json
+          tar -czf release.tar.gz dist migrations package.json package-lock.json .npmrc ecosystem.config.cjs release.json
+          cp deploy/release.sh deploy/first-time.sh .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            release.tar.gz
+            release.sh
+            first-time.sh
+            sbom.json
+          retention-days: 90
+          if-no-files-found: error
+
+  # To add a server to dev or staging, copy its job and use another environment name, such as staging_cebu.
+  dev:
+    needs: build
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: dev
+      commit: ${{ github.sha }}
+      run_id: ${{ github.run_id }}
+      deletions: declared
+    secrets: inherit
+
+  staging:
+    needs: dev
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: staging
+      commit: ${{ github.sha }}
+      run_id: ${{ github.run_id }}
+      deletions: declared
+    secrets: inherit
+
+  find-build:
+    name: Find the build that passed staging
+    if: startsWith(github.ref, 'refs/tags/prod-') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: read, contents: read }
+    outputs:
+      commit: ${{ steps.find.outputs.commit }}
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.commit || github.ref_name }}
+        run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$WANTED" --jq .sha)
+          # A run on main only succeeds when its checks, dev and every staging server succeeded.
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --branch main --event push \
+            --commit "$commit" --status success --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::$commit has not passed staging, so it can't go to production"
+            exit 1
+          fi
+          printf 'commit=%s\nrun_id=%s\n' "$commit" "$run_id" >> "$GITHUB_OUTPUT"
+
+  production:
+    needs: find-build
+    permissions: { actions: read, contents: read }
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: production
+      commit: ${{ needs.find-build.outputs.commit }}
+      run_id: ${{ needs.find-build.outputs.run_id }}
+      deletions: ${{ inputs.delete || '' }}
+    secrets: inherit

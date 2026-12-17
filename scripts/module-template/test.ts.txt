@@ -1,0 +1,49 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { type Call, createTestApi, type TestApi } from '../support/api.js';
+{{#image}}
+import { photo } from '../support/files.js';
+{{/image}}
+
+let api: TestApi;
+let as: Call;
+beforeAll(async () => {
+  api = await createTestApi();
+  as = await api.phone(await api.person({ can: ['{{things}}.read', '{{things}}.write'] }));
+});
+afterAll(() => api.stop());
+
+const dataOf = <T>(res: { body: unknown }) => (res.body as { data: T }).data;
+const add = async (name: string) => dataOf<{ id: string }>(await as('post', '/{{things}}', { name }).expect(201)).id;
+
+describe('{{title}}', () => {
+  it('can be added, changed and deleted', async () => {
+    const id = await add('First');
+    expect(dataOf(await as('get', `/{{things}}/${id}`).expect(200))).toMatchObject({ id, name: 'First' });
+    await as('patch', `/{{things}}/${id}`, { name: 'Second' }).expect(200);
+    expect(dataOf(await as('get', `/{{things}}/${id}`).expect(200))).toMatchObject({ id, name: 'Second' });
+    await as('delete', `/{{things}}/${id}`).expect(200);
+    await as('get', `/{{things}}/${id}`).expect(404);
+  });
+
+  it('are listed newest first, and found by the start of their name', async () => {
+    const ids = [await add('Alpha'), await add('Beta')];
+    const all = dataOf<{ id: string }[]>(await as('get', '/{{things}}').expect(200));
+    expect(all.map(({ id }) => id)).toEqual([ids[1], ids[0]]);
+    const found = dataOf<{ name: string }[]>(await as('get', '/{{things}}?search=al').expect(200));
+    expect(found.map(({ name }) => name)).toEqual(['Alpha']);
+  });
+{{#image}}
+
+  it('have an image that a new one replaces', async () => {
+    const id = await add('With image');
+    const send = async () => {
+      const res = await as('patch', `/{{things}}/${id}`).attach('image', await photo(), 'photo.jpg').expect(200);
+      return dataOf<{ image: { id: string } }>(res).image.id;
+    };
+    const first = await send();
+    expect(await send()).not.toBe(first);
+    const removed = await as('patch', `/{{things}}/${id}`, { image: null }).expect(200);
+    expect(dataOf(removed)).toMatchObject({ image: null });
+  });
+{{/image}}
+});

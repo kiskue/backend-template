@@ -1,0 +1,23 @@
+import { Column, Entity, Index{{#image}}, JoinColumn, ManyToOne{{/image}} } from 'typeorm';
+import { BaseEntity } from '../../platform/db/base-entity.js';
+{{#image}}
+import { UUID } from '../../platform/db/columns.js';
+import { StoredFile } from '../files/file.entity.js';
+{{/image}}
+
+/** After changing columns run `npm run db:sync`. It writes the SQL, and asks before it deletes anything. */
+@Entity('{{table}}')
+export class {{Thing}} extends BaseEntity {
+  @Index()
+  @Column({ type: 'varchar', length: 150 })
+  name!: string;
+{{#image}}
+
+  @Column({ ...UUID, nullable: true, unique: true })
+  imageId!: string | null;
+
+  @ManyToOne(() => StoredFile)
+  @JoinColumn({ name: 'imageId' })
+  image?: StoredFile | null;
+{{/image}}
+}

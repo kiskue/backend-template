@@ -1,0 +1,80 @@
+import { type DataSource, type EntityManager, LessThan } from 'typeorm';
+import { startsWith } from '../../platform/db/search.js';
+import { inTransaction, lockById } from '../../platform/db/transaction.js';
+import { notFound } from '../../platform/errors.js';
+{{#image}}
+import type { FileChange } from '../../platform/http/upload.js';
+import type { FilesService } from '../files/files.service.js';
+{{/image}}
+import { {{Thing}} } from './{{thing}}.entity.js';
+
+export type {{Thing}}Values = Pick<{{Thing}}, 'name'>;
+
+export class {{Things}}Service {
+  constructor(
+    private readonly db: DataSource,
+{{#image}}
+    private readonly files: FilesService,
+{{/image}}
+  ) {}
+
+  /** Newest first. Returns one more than `limit` when there are more. */
+  list({ search, before, limit }: { search?: string; before?: string; limit: number }): Promise<{{Thing}}[]> {
+    return this.db.getRepository({{Thing}}).find({
+      where: {
+        ...(search === undefined ? {} : { name: startsWith(search) }),
+        ...(before === undefined ? {} : { id: LessThan(before) }),
+      },
+{{#image}}
+      relations: { image: true },
+{{/image}}
+      order: { id: 'DESC' },
+      take: limit + 1,
+    });
+  }
+
+  async get(id: string): Promise<{{Thing}}> {
+    const record = await this.db.getRepository({{Thing}}).findOne({ where: { id }{{#image}}, relations: { image: true }{{/image}} });
+    if (!record) throw notFound('{{Single}}');
+    return record;
+  }
+
+  create(values: {{Thing}}Values{{#image}}, image: FileChange{{/image}}): Promise<string> {
+    return inTransaction(this.db, async (tx) => {
+      const record = Object.assign(new {{Thing}}(), values);
+{{#image}}
+      await this.files.set(tx, record, 'imageId', image);
+{{/image}}
+      await tx.save(record);
+      return record.id;
+    });
+  }
+
+  async update(id: string, changes: Partial<{{Thing}}Values>{{#image}}, image: FileChange{{/image}}): Promise<void> {
+    await inTransaction(this.db, async (tx) => {
+      const record = await lock(tx, id);
+      Object.assign(record, changes);
+{{#image}}
+      await this.files.set(tx, record, 'imageId', image);
+{{/image}}
+      await tx.save(record);
+    });
+  }
+
+  async remove(id: string): Promise<void> {
+    await inTransaction(this.db, async (tx) => {
+      const record = await lock(tx, id);
+{{#image}}
+      await this.files.set(tx, record, 'imageId', null);
+{{/image}}
+      await tx.remove(record);
+    });
+  }
+}
+
+/** Two edits at the same moment take turns. */
+async function lock(tx: EntityManager, id: string): Promise<{{Thing}}> {
+  const record = await lockById(tx, {{Thing}}, id);
+  if (!record) throw notFound('{{Single}}');
+  return record;
+}

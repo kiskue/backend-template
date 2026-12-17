@@ -1,0 +1,9 @@
+/dist
+/coverage
+/openapi
+/storage
+/secrets
+/backups
+/evidence
+package-lock.json
+*.md

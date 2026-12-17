@@ -1,0 +1,81 @@
+# Puts one finished build on one environment. It needs these for each environment:
+#   secrets    SSH_HOST, SSH_USER, SSH_KEY, SSH_KNOWN_HOSTS, and optionally DISCORD_WEBHOOK_URL
+#   variables  APP_DIR, and optionally SSH_PORT and PM2_COMMAND
+# Store them in the GitHub environment. GitHub Free has no environment secrets for private repositories: there,
+# store them in the repository with the environment's name in front, such as DEV_SSH_HOST. See docs/deploy.md.
+name: Deploy
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+      commit: { type: string, required: true }
+      run_id: { type: string, required: true }
+      # "declared" accepts every deletion named in the SQL files. Production needs the names themselves.
+      deletions: { type: string, default: '' }
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ inputs.environment }}
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Deploy
+        env:
+          DELETIONS: ${{ inputs.deletions }}
+          APP_DIR: ${{ vars[format('{0}_APP_DIR', inputs.environment)] || vars.APP_DIR }}
+          PM2_COMMAND: ${{ vars[format('{0}_PM2_COMMAND', inputs.environment)] || vars.PM2_COMMAND || 'pm2' }}
+          SSH_PORT: ${{ vars[format('{0}_SSH_PORT', inputs.environment)] || vars.SSH_PORT || '22' }}
+          SSH_HOST: ${{ secrets[format('{0}_SSH_HOST', inputs.environment)] || secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets[format('{0}_SSH_USER', inputs.environment)] || secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets[format('{0}_SSH_KEY', inputs.environment)] || secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets[format('{0}_SSH_KNOWN_HOSTS', inputs.environment)] || secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          for name in APP_DIR SSH_HOST SSH_USER SSH_KEY SSH_KNOWN_HOSTS; do
+            [ -n "${!name}" ] || { echo "::error::Set $name for \"$TARGET\" in GitHub. See docs/deploy.md"; exit 1; }
+          done
+          if ! [[ "$DELETIONS" =~ ^[A-Za-z0-9_.:\ -]*$ ]]; then
+            echo '::error::Deletions may only contain names such as items.nickname, separated by spaces'
+            exit 1
+          fi
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/deploy_hosts
+          # The server must prove it is the one in SSH_KNOWN_HOSTS before anything is sent to it.
+          options=(-i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/deploy_hosts" -o ServerAliveInterval=15)
+          incoming="$APP_DIR/incoming"
+          ssh "${options[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p $(printf %q "$incoming")"
+          scp "${options[@]}" -P "$SSH_PORT" release.tar.gz release.sh first-time.sh "$SSH_USER@$SSH_HOST:$incoming/"
+          command=$(printf '%q ' env "DEPLOY_ACTOR=github:$GITHUB_ACTOR" "PM2_COMMAND=$PM2_COMMAND" \
+            bash "$incoming/release.sh" "$APP_DIR" "$TARGET" "$COMMIT" "$DELETIONS")
+          ssh "${options[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$command"
+
+      - name: Tell Discord
+        if: always()
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RESULT: ${{ job.status }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          rm -f ~/.ssh/deploy_key
+          [ -n "$WEBHOOK" ] || exit 0
+          jq -n --arg text "$GITHUB_REPOSITORY to **$TARGET**: **$RESULT** (${COMMIT:0:12}, by $GITHUB_ACTOR) $RUN" \
+            '{content: $text, allowed_mentions: {parse: []}}' |
+            curl -fsS -H 'Content-Type: application/json' -d @- "$WEBHOOK" || echo 'Discord did not accept the message'
