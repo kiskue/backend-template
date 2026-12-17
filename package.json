@@ -45,8 +45,8 @@
     "ssh2": false
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1187.0",
-    "@aws-sdk/s3-request-presigner": "3.1187.0",
+    "@aws-sdk/client-s3": "3.1189.0",
+    "@aws-sdk/s3-request-presigner": "3.1189.0",
     "bullmq": "6.7.13",
     "content-disposition": "2.0.1",
     "cookie-parser": "1.4.7",
@@ -57,8 +57,8 @@
     "ioredis": "6.1.1",
     "jsonwebtoken": "9.0.3",
     "multer": "2.5.0",
-    "mysql2": "3.26.2",
-    "nodemailer": "10.6.5",
+    "mysql2": "3.26.6",
+    "nodemailer": "10.6.6",
     "otplib": "13.6.0",
     "passport": "0.7.0",
     "passport-jwt": "4.0.1",
